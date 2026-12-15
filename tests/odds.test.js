@@ -97,3 +97,58 @@ test('G3 hit-or-bank comparison and the set chance', () => {
   assert.ok(Math.abs(sc.p - 40 / 50) < 1e-9);
   assert.match(explain(s, 0).set, /1 more/);
 });
+
+// ---- G2 / G3 after the opening deal: the first decision of a round, with every player's dealt card face up.
+import { newGame, nextRound, bank as bankNow, canBank as canBankNow, deckSize } from '../app/src/rules.js';
+import { rngFrom } from './sampler.js';
+function openingStates(count, seed) {
+  const r = rngFrom(seed), out = [];
+  for (let g = 0; out.length < count && g < 5000; g++) {
+    const np = 2 + Math.floor(r() * 4);
+    const s = newGame({ players: Array.from({ length: np }, (_, i) => ({ name: 'P' + i, style: 'odds', human: i === 0 })), dealer: g % np }, Math.floor(r() * 1e9));
+    for (let round = 0; round < 3 && out.length < count; round++) {
+      while (s.phase === 'target') chooseTarget(s, activePlayers(s)[0].id);
+      if (s.phase === 'turn' && s.deck.length > 0 && activePlayers(s).length >= 2)
+        out.push(Object.assign(cloneState(s), { dealtTo: new Set(s.log.filter(e => e.t === 'draw').map(e => e.pid)) }));
+      while (s.phase === 'turn' || s.phase === 'target') {                // finish the round quickly
+        if (s.phase === 'target') chooseTarget(s, activePlayers(s)[0].id);
+        else if (canBankNow(s)) bankNow(s); else hit(s);
+      }
+      if (s.phase === 'roundEnd') nextRound(s); else break;
+    }
+  }
+  return out;
+}
+
+test('G2 after the opening deal: dealt cards are counted as seen, and the bust chance is exact', () => {
+  const states = openingStates(300, 21);
+  assert.equal(states.length, 300);
+  for (const s of states) {
+    const faceUp = s.players.reduce((a, p) => a + p.numbers.length + p.mods.length + (p.shield ? 1 : 0), 0);
+    assert.ok(s.players.every(p => p.status !== 'active' || s.dealtTo.has(p.id)), 'every active player was dealt a card');
+    const o = bustChance(s, s.current), b = bruteBust(s);
+    assert.equal(o.total, s.deck.length, 'the pool is the cards not face up and not discarded');
+    assert.equal(o.total + faceUp + s.discard.length, deckSize(s.cfg));
+    assert.equal(o.bad, b.bad); assert.equal(o.p, b.total ? b.bad / b.total : 0);
+  }
+});
+
+test('G3 after the opening deal: expected value is within 0.2 of a 100,000-deal simulation in 40 states', () => {
+  const states = openingStates(40, 33);
+  let worst = 0;
+  for (const s of states) {
+    const me = s.current, n = s.deck.length;
+    let sum = 0;
+    for (let k = 0; k < 100000; k++) {
+      const i = Math.floor(Math.random() * n);
+      const t = cloneState(s);
+      const card = t.deck[i]; t.deck[i] = t.deck[n - 1]; t.deck[n - 1] = card;
+      hit(t);
+      while (t.phase === 'target') chooseTarget(t, activePlayers(t).find(p => p.id !== me).id);
+      sum += projectedScore(t, t.players[me]);
+    }
+    worst = Math.max(worst, Math.abs(sum / 100000 - hitEV(s, me).ev));
+  }
+  console.log('G3 opening worst gap', worst.toFixed(3));
+  assert.ok(worst < 0.2, 'within 0.2, got ' + worst);
+});
