@@ -35,7 +35,7 @@ test('G2 bust chance is exact in 500 random table states', () => {
 });
 
 test('G2 the working reads like a careful player would say it', () => {
-  const s = mk({ players: [{ n: [9, 10] }, { n: [1] }] });
+  const s = mk({ players: [{ n: [9, 10] }, { n: [1] }], deck: ['n1'] });
   assert.equal(explain(s, 0).bust, '17 of the 65 cards left match a number you have = 26%');
 });
 
@@ -47,7 +47,7 @@ test('G2 a Shield makes the next card safe, and the working says so', () => {
 });
 
 test('G2 counts use only face-up cards and the discard pile', () => {
-  const s = mk({ players: [{ n: [9] }, { n: [9] }], discard: ['n9', 'n9'] });
+  const s = mk({ players: [{ n: [9] }, { n: [9] }], deck: ['n1'], discard: ['n9', 'n9'] });
   // 9 has 9 copies: 4 are face up or discarded, so 5 remain among 64 unseen cards
   const o = bustChance(s, 0);
   assert.equal(o.total, 64);
@@ -93,7 +93,7 @@ test('G3 hit-or-bank comparison and the set chance', () => {
   assert.equal(e.bank, 15);
   const sc = setChance(s, 0);
   assert.equal(sc.need, 1);
-  // 6 has 6 copies, all unseen; the five held numbers have 1+2+3+4+5 copies, minus the ones held
-  assert.ok(Math.abs(sc.p - 6 / (6 + (0 + 1 + 2 + 3 + 4))) < 1e-9);
+  // any of 6..10 finishes the set (6+7+8+9+10 = 40 copies); repeats of 1..5 left: 0+1+2+3+4 = 10
+  assert.ok(Math.abs(sc.p - 40 / 50) < 1e-9);
   assert.match(explain(s, 0).set, /1 more/);
 });

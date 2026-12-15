@@ -35,7 +35,7 @@ export async function playToEnd(page, { maxSteps = 4000 } = {}) {
     const tgt = page.locator('[data-act="target"]').first();
     if (await tgt.count()) { await tgt.click(); continue; }
     const hitBtn = page.locator('[data-act="hit"]');
-    if (screen === 'table' && await hitBtn.isEnabled()) {
+    if (screen === 'table' && await hitBtn.count() && await hitBtn.isEnabled()) {
       const bank = page.locator('[data-act="bank"]');
       if (await bank.isEnabled() && Math.random() < 0.45) await bank.click(); else await hitBtn.click();
     } else await page.waitForTimeout(30);

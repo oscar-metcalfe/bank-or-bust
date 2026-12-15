@@ -40,7 +40,8 @@ test('B4 fits 390 px on every screen, bar fixed to the bottom, B1 every state la
   for (let i = 0; i < 400 && (await page.getAttribute('body', 'data-screen')) === 'table'; i++) {
     const tgt = page.locator('[data-act="target"]').first();
     if (await tgt.count()) { await tgt.click(); continue; }
-    if (await page.locator('[data-act="hit"]').isEnabled()) await page.click('[data-act="bank"]').catch(() => page.click('[data-act="hit"]')); else await page.waitForTimeout(40);
+    const hb = page.locator('[data-act="hit"]');
+    if (await hb.count() && await hb.isEnabled()) await ((await page.locator('[data-act="bank"]').isEnabled()) ? page.click('[data-act="bank"]') : hb.click()); else await page.waitForTimeout(40);
   }
   await page.waitForSelector('[data-screen="round"]');
   await audit(page, 'round');

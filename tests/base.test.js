@@ -56,3 +56,11 @@ test('B5 action buttons use plain verbs and no status icons', () => {
   assert.ok(labels.includes('Hit') && labels.includes('Bank'));
   assert.ok(!/[✓✔✗✕✖►▶●■]/.test(all.match(/<button[\s\S]*?<\/button>/g)?.join('') || ''));
 });
+
+test('service worker precaches every file the app ships', () => {
+  const sw = read('sw.js');
+  const listed = [...sw.match(/const FILES = \[([\s\S]*?)\];/)[1].matchAll(/'([^']+)'/g)].map(m => m[1]).filter(f => f !== './');
+  const walk = d => fs.readdirSync(path.join(app, d), { withFileTypes: true }).flatMap(e => e.isDirectory() ? walk(path.join(d, e.name)) : [path.join(d, e.name)]);
+  const shipped = walk('').filter(f => f !== 'sw.js');
+  assert.deepEqual(listed.sort(), shipped.sort());
+});
