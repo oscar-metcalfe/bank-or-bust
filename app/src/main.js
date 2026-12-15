@@ -70,7 +70,7 @@ function startGame() {
     players.push({ name: nameFor(k, i), style: k, human: false });
   }
   const seed = crypto.getRandomValues(new Uint32Array(1))[0];
-  const s = newGame({ players, target: draft.target, deck, dealer: seed % players.length }, seed);
+  const s = newGame({ players, target: draft.target, deck, dealer: seed % players.length, play: false }, seed);   // the opening deal is shown card by card
   G = { s, token: 0, msg: '', target: null, oddsOn: settings.odds, roundCalls: [], allCalls: [], rounds: 0, points: 0 };
   settings.draft = draft; store.putSettings(settings);
   wake(true);
@@ -146,7 +146,7 @@ const acts = {
     if (!quitArmed) { quitArmed = true; el.textContent = 'Tap again to quit'; setTimeout(() => { quitArmed = false; if (el.isConnected) el.textContent = 'Quit'; }, 3000); return; }
     quitArmed = false; G.token++; G = null; wake(false); screen = 'setup'; render();
   },
-  'next-round'() { nextRound(G.s); G.msg = ''; G.roundCalls = []; screen = 'table'; render(); advance(); },
+  'next-round'() { nextRound(G.s, { play: false }); G.msg = ''; G.roundCalls = []; screen = 'table'; render(); advance(); },
   'play-again'() { startGame(); },
   home() { G = null; screen = 'setup'; render(); },
   stats() { returnTo = screen === 'game-over' ? 'game-over' : 'setup'; screen = 'stats'; render(); },

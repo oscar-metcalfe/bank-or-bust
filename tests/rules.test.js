@@ -2,7 +2,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { mk, nums } from './helpers.js';
-import { DEFAULT_DECK, makeDeckCards, scoreLine, hit, bank, chooseTarget, canBank, nextRound, parseCard } from '../app/src/rules.js';
+import { DEFAULT_DECK, makeDeckCards, scoreLine, hit, bank, chooseTarget, canBank, nextRound, parseCard, newGame } from '../app/src/rules.js';
 
 const two = (a, b, extra = {}) => mk({ players: [a, b], ...extra });
 
@@ -233,7 +233,7 @@ test('G1 the dealer passes left each round', () => {
   assert.equal(s.dealer, 1);
   assert.equal(s.current, 2);                     // first to act sits left of the dealer
   assert.equal(s.round, 2);
-  assert.ok(s.players.every(p => p.numbers.length === 0 && p.status === 'active'));
+  assert.ok(s.players.every(p => p.numbers.length === 1 && p.status === 'active'));   // the opening deal gave each one card
 });
 
 test('G1 card counts hold: every card is in the deck, the discard or a line', () => {
@@ -243,4 +243,87 @@ test('G1 card counts hold: every card is in the deck, the discard or a line', ()
   hit(s); hit(s);
   if (s.phase === 'target') chooseTarget(s, 1);
   assert.equal(total(), before);
+});
+
+// ---- G1 opening deal: one card face up to each player, left of the dealer first, before any Hit or Bank.
+// A table at the end of a round, with the next round's deck set top first; nextRound deals.
+function dealt(players, deck, { dealer = 0, cfg } = {}) {
+  const s = mk({ players: players.map(() => ({ n: [] })), deck, ...(cfg ? { cfg } : {}) });
+  s.dealer = dealer;
+  s.phase = 'roundEnd';
+  return s;
+}
+const draws = s => s.log.filter(e => e.t === 'draw').map(e => e.pid);
+
+test('G1 opening deal: one card to each player in turn, left of the dealer first, then normal turns', () => {
+  const s = dealt([0, 1, 2], ['n3', 'n5', 'n7', 'n9']);
+  nextRound(s);                                   // dealer becomes 1, so seat 2 is dealt first
+  assert.equal(s.dealer, 1);
+  assert.deepEqual(draws(s), [2, 0, 1]);
+  assert.deepEqual(s.players.map(nums), [[5], [7], [3]]);
+  assert.equal(s.phase, 'turn');
+  assert.equal(s.current, 2);                     // turns start left of the dealer
+  assert.equal(s.deck.length, 1);
+  assert.ok(s.players.every(p => p.status === 'active'));
+});
+
+test('G1 opening deal: nobody can Hit or Bank until every player has a card', () => {
+  const s = dealt([0, 1], ['n3', 'n5']);
+  nextRound(s, { play: false });
+  assert.equal(s.phase, 'busy');
+  assert.throws(() => hit(s));
+  assert.throws(() => bank(s));
+});
+
+test('G1 opening deal: a modifier counts as normal but is not a number', () => {
+  const s = dealt([0, 1], ['a4', 'n5']);
+  nextRound(s);                                   // dealer 1: seat 0 first
+  const p = s.players[0];
+  assert.deepEqual(p.mods.map(m => m.key), ['a4']);
+  assert.equal(p.numbers.length, 0);              // still no numbers
+  assert.equal(scoreLine(p), 4);
+  assert.equal(p.status, 'active');
+  assert.deepEqual(nums(s.players[1]), [5]);
+});
+
+test('G1 opening deal: a Lock is resolved at once, then the deal goes on', () => {
+  const s = dealt([0, 1, 2], ['lock', 'n5', 'n7']);
+  nextRound(s);                                   // dealer 1: seat 2 gets the Lock
+  assert.equal(s.phase, 'target');
+  assert.equal(s.pending.by, 2);
+  chooseTarget(s, 0);                             // seat 0 is locked before its card
+  assert.equal(s.players[0].status, 'locked');
+  assert.equal(s.players[0].numbers.length, 0);   // a locked player is not dealt
+  assert.deepEqual(nums(s.players[1]), [5]);
+  assert.deepEqual(nums(s.players[2]), []);
+  assert.equal(s.phase, 'turn');
+  assert.equal(s.current, 2);
+});
+
+test('G1 opening deal: a Triple is resolved at once (3 cards), then the deal goes on', () => {
+  const s = dealt([0, 1], ['triple', 'n1', 'n2', 'n3', 'n9']);
+  nextRound(s);                                   // dealer 1: seat 0 gets the Triple
+  assert.equal(s.phase, 'target');
+  chooseTarget(s, 1);
+  assert.deepEqual(nums(s.players[1]), [1, 2, 3, 9]);   // 3 for the Triple, then its own deal card
+  assert.deepEqual(nums(s.players[0]), []);
+  assert.equal(s.phase, 'turn');
+  assert.equal(s.current, 0);
+});
+
+test('G1 opening deal: a Shield dealt is kept', () => {
+  const s = dealt([0, 1], ['shield', 'n5']);
+  nextRound(s);
+  assert.ok(s.players[0].shield);
+  assert.deepEqual(nums(s.players[1]), [5]);
+  assert.equal(s.phase, 'turn');
+});
+
+test('G1 opening deal happens in the first round of a new game too', () => {
+  const s = newGame({ players: [{ name: 'A' }, { name: 'B' }, { name: 'C' }], dealer: 2 }, 99);
+  assert.equal(s.round, 1);
+  assert.ok(['turn', 'target', 'roundEnd'].includes(s.phase));
+  const firstThree = s.log.filter(e => e.t === 'draw').slice(0, 1).map(e => e.pid);
+  assert.deepEqual(firstThree, [0]);              // left of dealer 2 is seat 0
+  if (s.phase === 'turn') assert.ok(s.players.every(p => p.status !== 'active' || p.numbers.length + p.mods.length + (p.shield ? 1 : 0) > 0));
 });

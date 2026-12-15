@@ -7,8 +7,11 @@ export function mk({ players, deck = [], discard = [], cfg = DEFAULT_DECK, targe
     players: players.map((p, i) => ({ name: p.name || 'P' + i, style: p.style || 'odds', human: i === 0 })),
     target, deck: cfg,
   }, seed);
+  // newGame has already dealt round 1 from a shuffled deck: put the table back to a clean start.
+  Object.assign(s, { round: 1, todo: [], deferred: [], pending: null, setBy: null, noCards: false, winner: null, log: [], events: [] });
   players.forEach((p, i) => {
     const q = s.players[i];
+    Object.assign(q, { status: 'active', roundScore: null, total: 0 });
     q.numbers = (p.n || []).map(v => parseCard('n' + v));
     q.mods = (p.m || []).map(parseCard);
     q.shield = p.shield ? parseCard('shield') : null;
