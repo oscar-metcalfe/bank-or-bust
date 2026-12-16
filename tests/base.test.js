@@ -3,6 +3,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
+import vm from 'node:vm';
 import { fmtDate } from '../app/src/format.js';
 import { STATUS_LABELS } from '../app/src/ui.js';
 
@@ -53,7 +54,7 @@ test('B5 action buttons use plain verbs and no status icons', () => {
   const labels = [...all.matchAll(/<button\b[^>]*>([\s\S]*?)<\/button>/g)].map(m => m[1].replace(/<[^>]*>/g, '').trim()).filter(t => t && !t.includes('${'));
   assert.ok(labels.length >= 8, 'found buttons: ' + labels.length);
   for (const l of labels) assert.ok(/^[A-Za-z0-9 ,.'+-]+$/.test(l), `button "${l}" has a symbol`);
-  assert.ok(labels.includes('Hit') && labels.includes('Bank'));
+  assert.ok(labels.includes('Hit') && labels.includes('Bank') && labels.includes('Deal'), 'Hit, Bank and Deal buttons exist');
   assert.ok(!/[✓✔✗✕✖►▶●■]/.test(all.match(/<button[\s\S]*?<\/button>/g)?.join('') || ''));
 });
 
@@ -63,4 +64,26 @@ test('service worker precaches every file the app ships', () => {
   const walk = d => fs.readdirSync(path.join(app, d), { withFileTypes: true }).flatMap(e => e.isDirectory() ? walk(path.join(d, e.name)) : [path.join(d, e.name)]);
   const shipped = walk('').filter(f => f !== 'sw.js');
   assert.deepEqual(listed.sort(), shipped.sort());
+});
+
+async function runActivate(scope, existing) {
+  const handlers = {}, deleted = [];
+  const self = { registration: { scope }, addEventListener: (k, f) => { handlers[k] = f; }, skipWaiting() {}, clients: { claim() {} } };
+  vm.runInNewContext(read('sw.js'), { self, caches: { keys: async () => existing, delete: async k => { deleted.push(k); return true; }, open: async () => ({ addAll: async () => {} }) }, location: { origin: 'http://x' }, URL, fetch: async () => {} });
+  let p; handlers.activate({ waitUntil: x => { p = x; } }); await p;
+  return deleted;
+}
+test('B7 service worker cache names carry the folder and version 2; activation never touches bob-v1 or the other copy', async () => {
+  assert.match(read('sw.js'), /const VERSION = 'v2'/);
+  const all = ['bob-v1', 'bob-root-v1', 'bob-root-v2', 'bob-dev-v1', 'bob-dev-v2', 'other'];
+  assert.deepEqual(await runActivate('http://x/dev/', all), ['bob-dev-v1']);
+  assert.deepEqual(await runActivate('http://x/', all), ['bob-root-v1']);
+  assert.deepEqual(await runActivate('http://x/bank-or-bust/dev/', all), ['bob-dev-v1']);
+  assert.deepEqual(await runActivate('http://x/bank-or-bust/', all), ['bob-root-v1']);
+});
+
+test('B1 the seat-order screen and the turn banner exist in the screens', () => {
+  const ui = read('src/ui.js');
+  assert.match(ui, /id="turn-banner"/); assert.match(ui, /id="seat-order"/); assert.match(ui, /data-act="deal"/);
+  assert.match(ui, /id="n-humans"/); assert.match(ui, /data-stats-name/);
 });

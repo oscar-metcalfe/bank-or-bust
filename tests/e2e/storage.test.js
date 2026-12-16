@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { serve, launch, phone, setup, playToEnd } from './util.js';
+import { serve, launch, phone, setup, begin, playToEnd } from './util.js';
 
 test('B6/G6 setups, a custom deck and stats survive a reload and a service worker update', async () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'bob-'));
@@ -27,13 +27,13 @@ test('B6/G6 setups, a custom deck and stats survive a reload and a service worke
   await page.click('[data-act="back"]');
 
   // a saved setup using it
-  await setup(page, { n: 2, target: 25 });
+  await setup(page, { humans: ['Oscar', 'Val'], n: 1, target: 25 });
   await page.selectOption('#deck', { label: 'Short deck' });
   await page.fill('#setup-name', 'Quick two');
   await page.click('[data-act="save-setup"]');
 
   // play a game so there are stats
-  await page.click('[data-act="start"]');
+  await begin(page);
   assert.equal(await playToEnd(page), true);
   await page.click('[data-act="home"]');
 
@@ -41,8 +41,9 @@ test('B6/G6 setups, a custom deck and stats survive a reload and a service worke
     await p.waitForSelector('[data-screen="setup"]');
     assert.ok(await p.locator('#deck option', { hasText: 'Short deck' }).count(), 'custom deck kept');
     assert.ok(await p.locator('[data-setup-name="Quick two"]').count(), 'saved setup kept');
+    assert.equal(await p.inputValue('#human-1'), 'Val', 'saved player names kept');
     await p.click('[data-act="stats"]');
-    assert.equal((await p.textContent('[data-stat="games"]')).trim(), '1', 'stats kept');
+    assert.equal((await p.textContent('[data-stats-name="Oscar"] [data-stat="games"]')).trim(), '1', 'stats kept under the name');
     await p.click('[data-act="back"]');
   };
   await page.reload(); await check(page);

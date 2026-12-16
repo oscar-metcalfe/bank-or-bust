@@ -2,7 +2,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import path from 'node:path';
-import { serve, launch, phone, setup } from './util.js';
+import { serve, launch, phone, setup, begin } from './util.js';
 
 async function audit(page, name) {
   const r = await page.evaluate(() => {
@@ -25,16 +25,27 @@ test('B4 fits 390 px on every screen, bar fixed to the bottom, B1 every state la
   await audit(page, 'setup');
   await page.click('[data-act="edit-decks"]'); await audit(page, 'decks'); await page.click('[data-act="back"]');
   await page.click('[data-act="stats"]'); await audit(page, 'stats'); await page.click('[data-act="back"]');
-  await setup(page, { n: 5, target: 40 });
+  await setup(page, { humans: ['Oscar', 'Val'], n: 4, target: 40 });
+  await audit(page, 'setup with two humans');
+  assert.equal(await page.locator('[id^="human-"]').count(), 2, 'a name box for each human');
   await page.click('[data-act="start"]');
+  await page.waitForSelector('[data-screen="order"]');
+  await audit(page, 'seat order');
+  const seatText = await page.textContent('#seat-order');
+  assert.match(seatText, /1\s/); assert.match(seatText, /Oscar/); assert.match(seatText, /Val/);
+  assert.match(await page.textContent('[data-act="deal"]'), /^Deal$/);
+  await page.click('[data-act="deal"]');
   await page.waitForSelector('[data-screen="table"]');
   await audit(page, 'table');
+  const banner = await page.evaluate(() => { const b = document.querySelector('#turn-banner'); return { text: b.textContent.trim(), size: parseFloat(getComputedStyle(b).fontSize) }; });
+  assert.ok(banner.size >= 22, 'large banner ' + banner.size);
+  assert.ok(banner.text.length > 3);
   assert.ok(await page.evaluate(() => window.__wake) >= 1, 'asked to keep the screen awake');
   const bar = await page.evaluate(() => { const b = document.querySelector('#action-bar'); const s = getComputedStyle(b); const r = b.getBoundingClientRect(); return { pos: s.position, bottom: Math.round(innerHeight - r.bottom), hit: !!b.querySelector('[data-act="hit"]'), bank: !!b.querySelector('[data-act="bank"]') }; });
   assert.deepEqual(bar, { pos: 'fixed', bottom: 0, hit: true, bank: true });
   // every player on the table shows a status word
   const badges = await page.$$eval('[data-player]', els => els.map(e => (e.querySelector('[data-status]')?.textContent || '').trim()));
-  assert.equal(badges.length, 6);
+  assert.equal(badges.length, 6, 'two humans and four computers, all on the table');
   assert.ok(badges.every(t => /^[A-Za-z ]+$/.test(t) && t.length > 2), JSON.stringify(badges));
   // play until the round summary
   for (let i = 0; i < 400 && (await page.getAttribute('body', 'data-screen')) === 'table'; i++) {
@@ -58,8 +69,7 @@ test('B4 without Wake Lock the app says so and still plays', async () => {
   await page.addInitScript(() => { Object.defineProperty(navigator, 'wakeLock', { value: undefined, configurable: true }); });
   await page.goto(web.url + '?speed=fast');
   await setup(page, { n: 1, target: 30 });
-  await page.click('[data-act="start"]');
-  await page.waitForSelector('[data-screen="table"]');
+  await begin(page);
   assert.match(await page.textContent('#wake-note'), /screen/i);
   await browser.close(); web.close();
 });

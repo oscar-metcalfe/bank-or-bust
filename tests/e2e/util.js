@@ -20,17 +20,30 @@ export function serve(dir) {
 export const launch = () => chromium.launch({ executablePath: '/usr/bin/chromium', args: ['--no-sandbox'] });
 export const phone = { viewport: { width: 390, height: 844 }, deviceScaleFactor: 2, isMobile: true, hasTouch: true };
 
-export async function setup(page, { n = 3, target = 30 } = {}) {
+// humans: names of the human players (1 to 4); n: how many computers.
+export async function setup(page, { n = 3, target = 30, humans } = {}) {
   await page.waitForSelector('[data-screen="setup"]');
+  if (humans) {
+    await page.selectOption('#n-humans', String(humans.length));
+    for (let i = 0; i < humans.length; i++) await page.fill('#human-' + i, humans[i]);
+  }
   await page.selectOption('#n-players', String(n));
   await page.fill('#target', String(target));
 }
+// Start the game, look at the seat order, press Deal.
+export async function begin(page) {
+  await page.click('[data-act="start"]');
+  await page.waitForSelector('[data-screen="order"]');
+  await page.click('[data-act="deal"]');
+  await page.waitForSelector('[data-screen="table"]');
+}
 
-// Plays the human seat to the end of the game with a simple rule.
-export async function playToEnd(page, { maxSteps = 4000 } = {}) {
+// Plays every human seat to the end of the game with a simple random rule.
+export async function playToEnd(page, { maxSteps = 6000 } = {}) {
   for (let i = 0; i < maxSteps; i++) {
     const screen = await page.getAttribute('body', 'data-screen');
     if (screen === 'game-over') return true;
+    if (screen === 'order') { await page.click('[data-act="deal"]'); continue; }
     if (screen === 'round') { await page.click('[data-act="next-round"]'); continue; }
     const tgt = page.locator('[data-act="target"]').first();
     if (await tgt.count()) { await tgt.click(); continue; }
