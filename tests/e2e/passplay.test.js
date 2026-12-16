@@ -44,7 +44,15 @@ test('P2 banner names whose turn it is and only the current human can Hit or Ban
     };
     new MutationObserver(snap).observe(document.getElementById('app'), { childList: true, subtree: true, attributes: true });
   });
-  assert.equal(await playToEnd(page), true);
+  // A short random game can end before both humans get a choice (locked, busted or out-scored first),
+  // so play up to 3 games until each human has had Hit or Bank enabled at least once.
+  for (let game = 0; game < 3; game++) {
+    assert.equal(await playToEnd(page), true);
+    const both = await page.evaluate(() => ['Oscar', 'Val'].every(n => window.__snaps.some(s => s.turn === n && (s.hitOn || s.bankOn))));
+    if (both) break;
+    await page.click('[data-act="play-again"]');
+    await page.waitForSelector('[data-screen="order"]');
+  }
   const snaps = await page.evaluate(() => window.__snaps);
   assert.ok(snaps.length > 20);
   const humans = ['Oscar', 'Val'], seen = {};

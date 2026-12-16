@@ -54,8 +54,9 @@ test('B4 fits 390 px on every screen, bar fixed to the bottom, B1 every state la
     const hb = page.locator('[data-act="hit"]');
     if (await hb.count() && await hb.isEnabled()) await ((await page.locator('[data-act="bank"]').isEnabled()) ? page.click('[data-act="bank"]') : hb.click()); else await page.waitForTimeout(40);
   }
-  await page.waitForSelector('[data-screen="round"]');
-  await audit(page, 'round');
+  // With a target of 40 the first round can also end the game, so accept either summary screen.
+  await page.waitForSelector('[data-screen="round"], [data-screen="game-over"]');
+  await audit(page, await page.getAttribute('body', 'data-screen'));
   const dates = await page.evaluate(() => document.body.innerText.match(/\b\d{1,2} (Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)\b/g) || []);
   for (const d of dates) assert.ok(await page.evaluate(x => /\b(Mon|Tue|Wed|Thu|Fri|Sat|Sun) \d{1,2} /.test(document.body.innerText), d));
   await browser.close(); web.close();
