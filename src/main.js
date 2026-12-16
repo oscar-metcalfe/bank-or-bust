@@ -11,10 +11,31 @@ const params = new URLSearchParams(location.search);
 const wait = ms => new Promise(r => setTimeout(r, ms));
 const PACE = { slow: { think: 1400, step: 1100 }, normal: { think: 800, step: 700 }, fast: { think: 0, step: 0 } };
 
-let settings, stats, decks = [], setups = [];
-let draft = { n: 3, styles: ['cautious', 'gambler', 'odds', 'cautious', 'gambler'], target: 150, deckId: 'default', setupName: '' };
+let settings, stats = {}, decks = [], setups = [];
+let draft = { humans: ['Oscar'], n: 3, styles: ['cautious', 'gambler', 'odds', 'cautious', 'gambler'], target: 150, deckId: 'default', setupName: '' };
 let screen = 'setup', returnTo = 'setup', deckForm = null, deckMsg = '', flash = '', G = null, wakeLock = null, quitArmed = false;
 const isStandalone = () => matchMedia('(display-mode: standalone)').matches || navigator.standalone;
+
+const NAME_DEFAULTS = ['Oscar', 'Val', 'Player 3', 'Player 4'];
+const defaultName = i => (settings.humans && settings.humans[i]) || NAME_DEFAULTS[i];
+const oddsFor = name => (Object.hasOwn(settings.oddsByName, name) ? settings.oddsByName[name] : settings.odds);
+// Keep 2 to 6 seats in all when the number of humans or computers changes.
+function fitSeats() {
+  const [lo, hi] = ui.computerRange(draft.humans.length);
+  draft.n = Math.min(hi, Math.max(lo, draft.n));
+}
+function setHumans(h) {
+  draft.humans = Array.from({ length: h }, (_, i) => draft.humans[i] ?? defaultName(i));
+  fitSeats();
+}
+// A plain sentence about the first problem with the names, or '' when they are fine.
+function nameProblem() {
+  const names = draft.humans.map(x => x.trim());
+  for (const n of names) if (!n) return 'Give every human player a name.';
+  const all = [...names, ...Array.from({ length: draft.n }, (_, i) => nameFor(draft.styles[i], i))].map(x => x.toLowerCase());
+  if (new Set(all).size !== all.length) return 'Every player needs a different name. A computer may already use one of these.';
+  return '';
+}
 
 const allDecks = () => [{ id: 'default', name: 'Default deck', cfg: DEFAULT_DECK }, ...decks];
 const pace = () => PACE[params.get('speed') || settings.speed] || PACE.normal;
@@ -31,22 +52,24 @@ function render() {
   let html = '';
   if (screen === 'setup') html = ui.setupScreen({ draft, decks, setups, settings, install: !isStandalone() });
   else if (screen === 'decks') html = ui.decksScreen({ decks, form: deckForm, msg: deckMsg });
-  else if (screen === 'stats') html = ui.statsScreen(stats);
+  else if (screen === 'stats') html = ui.statsScreen(stats, [...new Set([...settings.humans, ...Object.keys(stats)])], store.EMPTY_STATS);
+  else if (screen === 'order') html = ui.seatOrderScreen(G.s);
   else if (screen === 'table') html = ui.tableScreen(G.s, tableView());
   else if (screen === 'round') html = ui.roundScreen(G.s, G.roundCalls);
-  else if (screen === 'game-over') html = ui.gameOverScreen(G.s, G.allCalls, G.allCalls.filter(c => c.action === c.rec).length);
+  else if (screen === 'game-over') html = ui.gameOverScreen(G.s, G.allCalls);
   app.innerHTML = (flash ? `<p class="flash" role="status">${ui.esc(flash)}</p>` : '') + html;
 }
 function tableView() {
-  const s = G.s, me = s.players.find(p => p.human);
+  const s = G.s;
+  // The odds panel belongs to the human whose turn it is; on a computer's turn there is none.
+  const subj = s.phase === 'turn' && s.players[s.current].human && s.players[s.current].status === 'active' ? s.players[s.current] : null;
+  const oddsOn = !!subj && oddsFor(subj.name);
   let odds = null;
-  if (G.oddsOn) {
-    if (me.status === 'active') {
-      const b = bustChance(s, me.id), e = explain(s, me.id);
-      odds = { p: b.p, bust: e.bust, ev: e.ev, set: e.set, rec: recommend(s, me.id) };
-    } else odds = { out: me.status === 'busted' ? 'You busted this round, so there is nothing to work out.' : 'You are out of this round.' };
+  if (oddsOn) {
+    const b = bustChance(s, subj.id), e = explain(s, subj.id);
+    odds = { p: b.p, bust: e.bust, ev: e.ev, set: e.set, rec: recommend(s, subj.id) };
   }
-  return { msg: G.msg, oddsOn: G.oddsOn, odds, target: G.target, canBank: canBank(s), wake: !!navigator.wakeLock };
+  return { msg: G.msg, subject: subj ? subj.name : null, oddsOn, odds, target: G.target, canBank: canBank(s), wake: !!navigator.wakeLock };
 }
 
 // ---------- screen wake lock (with a visible note when the browser cannot do it)
@@ -63,19 +86,21 @@ document.addEventListener('visibilitychange', () => { if (document.visibilitySta
 // ---------- game flow
 function startGame() {
   const deck = (allDecks().find(d => d.id === draft.deckId) || allDecks()[0]).cfg;
-  const seen = {};
-  const players = [{ name: 'You', style: 'human', human: true }];
+  draft.humans = draft.humans.map(x => x.trim());
+  const players = draft.humans.map(name => ({ name, style: 'you', human: true }));
   for (let i = 0; i < draft.n; i++) {
-    const k = draft.styles[i]; seen[k] = (seen[k] || 0) + 1;
+    const k = draft.styles[i];
     players.push({ name: nameFor(k, i), style: k, human: false });
   }
   const seed = crypto.getRandomValues(new Uint32Array(1))[0];
-  const s = newGame({ players, target: draft.target, deck, dealer: seed % players.length, play: false }, seed);   // the opening deal is shown card by card
-  G = { s, token: 0, msg: '', target: null, oddsOn: settings.odds, roundCalls: [], allCalls: [], rounds: 0, points: 0 };
-  settings.draft = draft; store.putSettings(settings);
+  // Seats are shuffled with the game's seed; the opening deal is shown card by card after the order is read out.
+  const s = newGame({ players, target: draft.target, deck, dealer: seed % players.length, play: false, shuffleSeats: true }, seed);
+  G = { s, token: 0, msg: '', target: null, roundCalls: [], allCalls: [], rounds: 0, points: {} };
+  settings.draft = draft;
+  draft.humans.forEach((n, i) => { settings.humans[i] = n; if (!Object.hasOwn(settings.oddsByName, n)) settings.oddsByName[n] = settings.odds; });
+  store.putSettings(settings);
   wake(true);
-  screen = 'table'; render();
-  advance();
+  screen = 'order'; render(); window.scrollTo(0, 0);
 }
 function mark(events) {
   for (const e of events) if (e.card) e.card._new = true;
@@ -90,7 +115,7 @@ async function advance() {
     if (screen === 'table') render();
     if (s.phase === 'turn') {
       const p = s.players[s.current];
-      if (p.human) { g.msg = (g.msg ? g.msg + ' ' : '') + 'Your turn: Hit or Bank.'; render(); return; }
+      if (p.human) { render(); return; }
       g.msg = `${p.name} is deciding.`; render();
       await wait(D.think); if (!alive()) return;
       clearMarks(s);
@@ -102,7 +127,7 @@ async function advance() {
       g.msg = ui.describe(s, s.events) || g.msg;
     } else if (s.phase === 'target') {
       const by = s.players[s.pending.by];
-      if (by.human) { g.target = s.pending; g.msg = `You drew ${ui.cardName(s.pending.card)}. Pick a player.`; render(); return; }
+      if (by.human) { g.target = s.pending; g.msg = `${by.name} drew ${ui.cardName(s.pending.card)}. Pick a player.`; render(); return; }
       g.msg = `${by.name} drew ${ui.cardName(s.pending.card)} and is choosing.`; render();
       await wait(D.think); if (!alive()) return;
       chooseTarget(s, aiTarget(s, by.id, s.pending.card), { play: false });
@@ -117,11 +142,16 @@ async function advance() {
 }
 
 async function endRound() {
-  const s = G.s, me = s.players.find(p => p.human);
-  G.rounds++; G.points += me.roundScore; G.allCalls.push(...G.roundCalls);
+  const s = G.s, humans = s.players.filter(p => p.human);
+  G.rounds++; for (const h of humans) G.points[h.name] = (G.points[h.name] || 0) + h.roundScore;
+  G.allCalls.push(...G.roundCalls);
   if (s.phase === 'gameEnd') {
-    stats = { ...stats, games: stats.games + 1, wins: stats.wins + (s.players[s.winner].human ? 1 : 0), rounds: stats.rounds + G.rounds, points: stats.points + G.points,
-      calls: stats.calls + G.allCalls.length, matched: stats.matched + G.allCalls.filter(c => c.action === c.rec).length, last: Date.now() };
+    stats = { ...stats };
+    for (const h of humans) {
+      const old = stats[h.name] || store.EMPTY_STATS, mine = G.allCalls.filter(c => c.name === h.name);
+      stats[h.name] = { games: old.games + 1, wins: old.wins + (s.winner === h.id ? 1 : 0), rounds: old.rounds + G.rounds, points: old.points + G.points[h.name],
+        calls: old.calls + mine.length, matched: old.matched + mine.filter(c => c.action === c.rec).length, last: Date.now() };
+    }
     await store.putStats(stats);
     wake(false);
     screen = 'game-over';
@@ -133,7 +163,7 @@ function myCall(action) {
   const s = G.s, me = s.players[s.current];
   if (me.numbers.length + me.mods.length === 0) return;      // forced first card is not a choice
   const b = bustChance(s, me.id), e = hitEV(s, me.id);
-  G.roundCalls.push({ round: s.round, action, risk: b.p, rec: recommend(s, me.id), ev: e.ev, bank: e.bank });
+  G.roundCalls.push({ name: me.name, round: s.round, action, risk: b.p, rec: recommend(s, me.id), ev: e.ev, bank: e.bank });
 }
 
 // ---------- clicks
@@ -141,17 +171,28 @@ const acts = {
   hit() { const s = G?.s; if (!s || s.phase !== 'turn' || !s.players[s.current].human) return; myCall('hit'); clearMarks(s); G.msg = ''; hit(s, { play: false }); advance(); },
   bank() { const s = G?.s; if (!s || !canBank(s) || !s.players[s.current].human) return; myCall('bank'); clearMarks(s); bank(s); G.msg = ui.describe(s, s.events); advance(); },
   target(el) { const s = G.s; G.target = null; clearMarks(s); chooseTarget(s, +el.dataset.pid, { play: false }); mark(s.events); G.msg = ui.describe(s, s.events); advance(); },
-  'toggle-odds'() { G.oddsOn = !G.oddsOn; render(); },
+  deal() { screen = 'table'; render(); advance(); },
+  async 'toggle-odds'() {
+    const s = G.s, p = s.players[s.current];
+    if (s.phase !== 'turn' || !p.human) return;
+    settings.oddsByName[p.name] = !oddsFor(p.name); render();
+    await store.putSettings(settings);
+  },
   quit(el) {
     if (!quitArmed) { quitArmed = true; el.textContent = 'Tap again to quit'; setTimeout(() => { quitArmed = false; if (el.isConnected) el.textContent = 'Quit'; }, 3000); return; }
     quitArmed = false; G.token++; G = null; wake(false); screen = 'setup'; render();
   },
   'next-round'() { nextRound(G.s, { play: false }); G.msg = ''; G.roundCalls = []; screen = 'table'; render(); advance(); },
   'play-again'() { startGame(); },
-  home() { G = null; screen = 'setup'; render(); },
+  home() { G = null; wake(false); screen = 'setup'; render(); },
   stats() { returnTo = screen === 'game-over' ? 'game-over' : 'setup'; screen = 'stats'; render(); },
   back() { screen = returnTo === 'game-over' && G ? 'game-over' : 'setup'; returnTo = 'setup'; render(); },
-  start() { draft.target = Math.min(999, Math.max(10, Math.round(+document.getElementById('target').value) || 150)); startGame(); },
+  start() {
+    draft.target = Math.min(999, Math.max(10, Math.round(+document.getElementById('target').value) || 150));
+    const problem = nameProblem();
+    if (problem) return say(problem);
+    startGame();
+  },
   'edit-decks'() { deckForm = { id: null, name: '', cfg: structuredClone(DEFAULT_DECK) }; deckMsg = ''; screen = 'decks'; render(); },
   'edit-deck'(el) { const d = decks.find(x => x.id === el.dataset.id); deckForm = { id: d.id, name: d.name, cfg: structuredClone(d.cfg) }; deckMsg = ''; render(); },
   async 'delete-deck'(el) { await store.deleteDeck(el.dataset.id); decks = await store.listDecks(); if (draft.deckId === el.dataset.id) draft.deckId = 'default'; render(); },
@@ -169,13 +210,13 @@ const acts = {
     const name = (document.getElementById('setup-name').value || '').trim();
     if (!name) return say('Type a name for this setup first.');
     draft.target = Math.min(999, Math.max(10, Math.round(+document.getElementById('target').value) || 150));
-    await store.putSetup({ name, n: draft.n, styles: draft.styles.slice(), target: draft.target, deckId: draft.deckId });
+    await store.putSetup({ name, humans: draft.humans.map(x => x.trim()), n: draft.n, styles: draft.styles.slice(), target: draft.target, deckId: draft.deckId });
     setups = await store.listSetups(); draft.setupName = ''; say('Setup saved.');
   },
   'load-setup'(el) {
     const x = setups.find(v => v.name === el.dataset.name); if (!x) return;
-    draft = { ...draft, n: x.n, styles: x.styles.slice(), target: x.target, deckId: allDecks().some(d => d.id === x.deckId) ? x.deckId : 'default', setupName: x.name };
-    render();
+    draft = { ...draft, humans: x.humans.slice(), n: x.n, styles: x.styles.slice(), target: x.target, deckId: allDecks().some(d => d.id === x.deckId) ? x.deckId : 'default', setupName: x.name };
+    fitSeats(); render();
   },
   async 'delete-setup'(el) { await store.deleteSetup(el.dataset.name); setups = await store.listSetups(); render(); },
   reload() { location.reload(); },
@@ -197,7 +238,8 @@ app.addEventListener('click', e => {
 document.getElementById('update').addEventListener('click', e => { if (e.target.closest('[data-act="reload"]')) location.reload(); });
 app.addEventListener('change', async e => {
   const t = e.target;
-  if (t.id === 'n-players') { draft.n = +t.value; render(); }
+  if (t.id === 'n-humans') { setHumans(+t.value); render(); }
+  else if (t.id === 'n-players') { draft.n = +t.value; render(); }
   else if (t.dataset.playerStyle !== undefined) { draft.styles[+t.dataset.playerStyle] = t.value; render(); }
   else if (t.id === 'deck') { draft.deckId = t.value; render(); }
   else if (t.id === 'theme') { settings.theme = t.value; applyTheme(); await store.putSettings(settings); }
@@ -207,6 +249,7 @@ app.addEventListener('change', async e => {
 app.addEventListener('input', e => {
   const t = e.target;
   if (t.id === 'target') draft.target = +t.value;
+  else if (t.id && t.id.startsWith('human-')) draft.humans[+t.id.slice(6)] = t.value;
   else if (t.id === 'setup-name') draft.setupName = t.value;
   else if (t.id && t.id.startsWith('d-') && t.id !== 'd-name') {
     const f = readDeckForm(), sum = document.getElementById('d-summary');
@@ -220,11 +263,13 @@ async function boot() {
   try {
     [settings, stats, decks, setups] = await Promise.all([store.getSettings(), store.getStats(), store.listDecks(), store.listSetups()]);
   } catch {
-    settings = { ...store.DEFAULT_SETTINGS }; stats = { ...store.EMPTY_STATS };
+    settings = { ...store.DEFAULT_SETTINGS, oddsByName: { ...store.DEFAULT_SETTINGS.oddsByName }, humans: store.DEFAULT_HUMANS.slice() }; stats = {};
     flash = 'Saving is not available in this browser, so setups and stats will not be kept.';
   }
   store.keepStorage();
   if (settings.draft && settings.draft.styles) draft = { ...draft, ...settings.draft, setupName: '' };
+  if (!Array.isArray(draft.humans) || !draft.humans.length || draft.humans.length > 4) draft.humans = ['Oscar'];
+  draft.humans = draft.humans.map(String); fitSeats();
   if (!allDecks().some(d => d.id === draft.deckId)) draft.deckId = 'default';
   applyTheme();
   render();

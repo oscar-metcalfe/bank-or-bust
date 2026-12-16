@@ -1,5 +1,5 @@
 // Computer players. Three styles; all of them see only what a careful player could see.
-import { activePlayers, scoreLine, canBank } from './rules.js';
+import { activePlayers, scoreLine, canBank, rnd } from './rules.js';
 import { bustChance, recommend } from './odds.js';
 
 export const STYLES = {
@@ -26,12 +26,17 @@ export function chooseTarget(s, pid, card) {
   const act = activePlayers(s);
   const others = act.filter(p => p.id !== pid);
   if (!others.length) return act.length ? act[0].id : pid;
-  const me = s.players[pid];
-  const meActive = me.status === 'active';
   if (card.act === 'lock') {
-    // Lock yourself to keep a big line safe; otherwise stop the player with the least banked up.
-    if (meActive && scoreLine(me) >= 15 && bustChance(s, pid).p >= 0.2) return pid;
-    return others.reduce((a, b) => (scoreLine(b) < scoreLine(a) ? b : a)).id;
+    // A computer locks other computers, or a human who has already had a first choice, before a human who has not.
+    let pool = others.filter(p => !p.human || p.hadChoice);
+    if (!pool.length) pool = others;
+    const filled = pool.filter(p => p.numbers.length + p.mods.length > 0);   // an empty line has nothing to lose
+    if (filled.length) pool = filled;
+    const key = p => [scoreLine(p), p.total];
+    const best = pool.reduce((a, b) => { const [x, y] = [key(a), key(b)]; return y[0] > x[0] || (y[0] === x[0] && y[1] > x[1]) ? b : a; });
+    const [bl, bt] = key(best);
+    const tied = pool.filter(p => scoreLine(p) === bl && p.total === bt);
+    return (tied.length > 1 ? tied[Math.floor(rnd(s) * tied.length)] : best).id;
   }
   // Triple: force the most points to risk three cards, preferring players with no Shield.
   const worth = q => scoreLine(q) - (q.shield ? 100 : 0);
