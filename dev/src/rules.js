@@ -34,7 +34,7 @@ export function makeDeckCards(cfg) {
 export const deckSize = cfg => Object.values(deckCounts(cfg)).reduce((a, b) => a + b, 0);
 
 // ---- random numbers: one 32-bit seed kept in the state so a game can be replayed
-function rnd(s) {
+export function rnd(s) {
   s.seed = (s.seed + 0x6D2B79F5) >>> 0;
   let t = s.seed;
   t = Math.imul(t ^ (t >>> 15), t | 1);
@@ -46,30 +46,42 @@ function shuffle(s, arr) {
   for (let i = a.length - 1; i > 0; i--) { const j = Math.floor(rnd(s) * (i + 1)); [a[i], a[j]] = [a[j], a[i]]; }
   return a;
 }
+// The seat order for a new game: a seeded shuffle of every seat, humans and computers alike.
+export const seatOrder = (players, seed) => shuffle({ seed: seed >>> 0 }, players);
 const ev = (s, e) => { s.events.push(e); s.log.push(e); };
 
 // ---- setup
-export function newGame({ players, target = 150, deck = DEFAULT_DECK, dealer = 0 }, seed = Date.now() >>> 0) {
+// `play: false` leaves the opening deal to be stepped through (the screen shows it card by card).
+export function newGame({ players, target = 150, deck = DEFAULT_DECK, dealer = 0, play = true, shuffleSeats = false }, seed = Date.now() >>> 0) {
   const s = {
     cfg: deck, target, seed: seed >>> 0, round: 0, dealer, current: 0, phase: 'turn',
-    players: players.map((p, i) => ({ id: i, name: p.name, style: p.style, human: !!p.human, total: 0, numbers: [], mods: [], shield: null, status: 'active', roundScore: null })),
+    players: [],
     deck: [], discard: [], todo: [], deferred: [], pending: null, setBy: null, noCards: false, winner: null, log: [], events: [],
   };
+  const seated = shuffleSeats ? shuffle(s, players) : players;      // the seed gives the seat order, then the deck
+  s.players = seated.map((p, i) => ({ id: i, name: p.name, style: p.style, human: !!p.human, total: 0, numbers: [], mods: [], shield: null, status: 'active', roundScore: null, hadChoice: false }));
   s.deck = shuffle(s, makeDeckCards(deck));
-  startRound(s);
+  startRound(s, { play });
   return s;
 }
-export function startRound(s) {
+// Each round opens with a deal: one card face up to each player in turn, left of the dealer
+// first, before anyone may Hit or Bank. A card dealt is applied as in play (an action is
+// resolved at once, a modifier counts as normal); a player already out is not dealt. Then
+// normal turns begin left of the dealer.
+export function startRound(s, { play = true } = {}) {
   s.round++;
-  for (const p of s.players) { p.numbers = []; p.mods = []; p.shield = null; p.status = 'active'; p.roundScore = null; }
-  s.todo = []; s.deferred = []; s.pending = null; s.setBy = null; s.noCards = false; s.log = []; s.events = [];
-  s.current = (s.dealer + 1) % s.players.length;
-  s.phase = 'turn';
+  for (const p of s.players) { p.numbers = []; p.mods = []; p.shield = null; p.status = 'active'; p.roundScore = null; p.hadChoice = false; }
+  s.deferred = []; s.pending = null; s.setBy = null; s.noCards = false; s.log = []; s.events = [];
+  const n = s.players.length;
+  s.todo = [...Array.from({ length: n }, (_, i) => ({ t: 'deal', pid: (s.dealer + 1 + i) % n })), { t: 'dealt' }];
+  s.current = (s.dealer + 1) % n;
+  s.phase = 'busy';
+  if (play) run(s);
 }
-export function nextRound(s) {
+export function nextRound(s, { play = true } = {}) {
   if (s.phase !== 'roundEnd') return;
   s.dealer = (s.dealer + 1) % s.players.length;
-  startRound(s);
+  startRound(s, { play });
 }
 export function cloneState(s) {
   return {
@@ -187,7 +199,9 @@ export function step(s) {
   s.events = [];
   const t = s.todo[0];
   if (!t) return endTurn(s);
-  if (t.t === 'draw') { s.todo.shift(); drawFor(s, s.players[t.pid], false); }
+  if (t.t === 'dealt') { s.todo.shift(); s.current = s.dealer; return endTurn(s); }   // deal done: first turn is left of the dealer
+  if (t.t === 'deal') { s.todo.shift(); s.current = t.pid; if (s.players[t.pid].status === 'active') drawFor(s, s.players[t.pid], false); }
+  else if (t.t === 'draw') { s.todo.shift(); drawFor(s, s.players[t.pid], false); }
   else if (t.t === 'triple') {
     const p = s.players[t.pid];
     drawFor(s, p, true);
@@ -211,6 +225,7 @@ export function run(s) { while (s.phase === 'busy') step(s); }
 
 export function hit(s, { play = true } = {}) {
   if (s.phase !== 'turn') throw new Error('Not waiting for a choice');
+  s.players[s.current].hadChoice = true;
   s.todo = [{ t: 'draw', pid: s.current }];
   s.phase = 'busy';
   if (play) run(s);
@@ -218,6 +233,7 @@ export function hit(s, { play = true } = {}) {
 export function bank(s) {
   if (!canBank(s)) throw new Error('Cannot bank now');
   const p = s.players[s.current];
+  p.hadChoice = true;
   p.status = 'banked';
   s.events = []; ev(s, { t: 'bank', pid: p.id });
   endTurn(s);
