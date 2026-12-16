@@ -40,18 +40,18 @@ export async function begin(page) {
 
 // Plays every human seat to the end of the game with a simple random rule.
 export async function playToEnd(page, { maxSteps = 6000 } = {}) {
+  const click = sel => page.click(sel, { timeout: 1500 }).catch(() => {});      // the screen may have moved on: just look again
   for (let i = 0; i < maxSteps; i++) {
-    const screen = await page.getAttribute('body', 'data-screen');
-    if (screen === 'game-over') return true;
-    if (screen === 'order') { await page.click('[data-act="deal"]'); continue; }
-    if (screen === 'round') { await page.click('[data-act="next-round"]'); continue; }
-    const tgt = page.locator('[data-act="target"]').first();
-    if (await tgt.count()) { await tgt.click(); continue; }
-    const hitBtn = page.locator('[data-act="hit"]');
-    if (screen === 'table' && await hitBtn.count() && await hitBtn.isEnabled()) {
-      const bank = page.locator('[data-act="bank"]');
-      if (await bank.isEnabled() && Math.random() < 0.45) await bank.click(); else await hitBtn.click();
-    } else await page.waitForTimeout(30);
+    const st = await page.evaluate(() => ({
+      screen: document.body.dataset.screen, target: !!document.querySelector('[data-act="target"]'),
+      hit: !!document.querySelector('[data-act="hit"]:not([disabled])'), bank: !!document.querySelector('[data-act="bank"]:not([disabled])'),
+    }));
+    if (st.screen === 'game-over') return true;
+    if (st.screen === 'order') await click('[data-act="deal"]');
+    else if (st.screen === 'round') await click('[data-act="next-round"]');
+    else if (st.target) await click('[data-act="target"]');
+    else if (st.screen === 'table' && st.hit) await click(st.bank && Math.random() < 0.45 ? '[data-act="bank"]' : '[data-act="hit"]');
+    else await page.waitForTimeout(30);
   }
   return false;
 }

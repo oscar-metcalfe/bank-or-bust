@@ -19,22 +19,35 @@ export function deckSummary(cfg) {
 
 const opt = (v, label, sel) => `<option value="${esc(v)}"${String(sel) === String(v) ? ' selected' : ''}>${esc(label)}</option>`;
 
+export const MAX_HUMANS = 4, MAX_SEATS = 6;
+// Computers allowed for a number of humans: 2 to 6 seats in all.
+export const computerRange = h => [Math.max(0, 2 - h), MAX_SEATS - h];
+
 export function setupScreen({ draft, decks, setups, settings, install }) {
   const allDecks = [{ id: 'default', name: 'Default deck', cfg: DEFAULT_DECK }, ...decks];
   const chosen = allDecks.find(d => d.id === draft.deckId) || allDecks[0];
+  const h = draft.humans.length, [lo, hi] = computerRange(h);
+  const humanRows = draft.humans.map((name, i) => `
+    <div class="row seat"><span class="faceslot">${face('you', i)}</span>
+      <label for="human-${i}">Player ${i + 1} name</label>
+      <input id="human-${i}" type="text" maxlength="12" autocomplete="off" value="${esc(name)}"></div>`).join('');
   const rows = Array.from({ length: draft.n }, (_, i) => `
     <div class="row seat"><span class="faceslot">${face(draft.styles[i], i)}</span>
       <label for="style-${i}">Computer ${i + 1}</label>
       <select id="style-${i}" data-player-style="${i}">${STYLE_KEYS.map(k => opt(k, STYLES[k].label, draft.styles[i])).join('')}</select></div>`).join('');
   const saved = setups.length ? setups.map(x => `
-    <li class="row" data-setup-name="${esc(x.name)}"><span class="grow"><strong>${esc(x.name)}</strong><br><small class="muted">${x.n} computer${x.n > 1 ? 's' : ''}, target ${x.target}</small></span>
+    <li class="row" data-setup-name="${esc(x.name)}"><span class="grow"><strong>${esc(x.name)}</strong><br><small class="muted">${esc(x.humans.join(', '))} and ${x.n} computer${x.n === 1 ? '' : 's'}, target ${x.target}</small></span>
       <button data-act="load-setup" data-name="${esc(x.name)}">Load</button><button class="quiet" data-act="delete-setup" data-name="${esc(x.name)}">Delete</button></li>`).join('') : '<li class="muted">No saved setups yet.</li>';
   return `
   <header class="hero"><h1>Bank or Bust</h1><p>Push your luck. Learn the odds.</p></header>
   ${install ? '<div class="note" id="install-note">To install: open the browser menu and choose Add to Home screen. After that it plays with no signal.</div>' : ''}
   <section class="card-box"><h2>Players</h2>
+    <p class="muted small">Pass the phone around. Seats are shuffled at the start of every game.</p>
+    <div class="row"><label for="n-humans">Human players</label>
+      <select id="n-humans">${Array.from({ length: MAX_HUMANS }, (_, i) => opt(i + 1, i + 1, h)).join('')}</select></div>
+    ${humanRows}
     <div class="row"><label for="n-players">Computer players</label>
-      <select id="n-players">${[1, 2, 3, 4, 5].map(n => opt(n, n, draft.n)).join('')}</select></div>
+      <select id="n-players">${Array.from({ length: hi - lo + 1 }, (_, i) => opt(lo + i, lo + i, draft.n)).join('')}</select></div>
     ${rows}
     <div class="row"><label for="target">Target score</label><input id="target" type="number" inputmode="numeric" min="10" max="999" step="10" value="${draft.target}"></div>
   </section>
@@ -51,7 +64,7 @@ export function setupScreen({ draft, decks, setups, settings, install }) {
   <section class="card-box"><h2>Settings</h2>
     <div class="row"><label for="theme">Theme</label><select id="theme">${[['system', 'Match phone'], ['light', 'Light'], ['dark', 'Dark']].map(([v, l]) => opt(v, l, settings.theme)).join('')}</select></div>
     <div class="row"><label for="speed">Computer speed</label><select id="speed">${[['slow', 'Slow'], ['normal', 'Normal'], ['fast', 'Fast']].map(([v, l]) => opt(v, l, settings.speed)).join('')}</select></div>
-    <div class="row"><label for="odds-default">Odds panel</label><select id="odds-default">${[['on', 'Show'], ['off', 'Hide']].map(([v, l]) => opt(v, l, settings.odds ? 'on' : 'off')).join('')}</select></div>
+    <div class="row"><label for="odds-default">Odds panel for a new name</label><select id="odds-default">${[['on', 'Show'], ['off', 'Hide']].map(([v, l]) => opt(v, l, settings.odds ? 'on' : 'off')).join('')}</select></div>
   </section>
   <div class="footer-actions"><button class="primary" data-act="start">Start game</button><button data-act="stats">Stats</button></div>`;
 }
@@ -79,12 +92,10 @@ export function decksScreen({ decks, form, msg }) {
   </section>`;
 }
 
-export function statsScreen(st) {
+function statsTable(name, st) {
   const avg = st.rounds ? (st.points / st.rounds).toFixed(1) : '0.0';
   const match = st.calls ? Math.round(100 * st.matched / st.calls) + '%' : 'No calls yet';
-  return `
-  <header class="bar"><button data-act="back">Back</button><h1>Stats</h1></header>
-  <section class="card-box"><table class="table"><tbody>
+  return `<section class="card-box" data-stats-name="${esc(name)}"><h2>${esc(name)}</h2><table class="table"><tbody>
     <tr><th scope="row">Games played</th><td class="num" data-stat="games">${st.games}</td></tr>
     <tr><th scope="row">Games won</th><td class="num" data-stat="wins">${st.wins}</td></tr>
     <tr><th scope="row">Rounds played</th><td class="num" data-stat="rounds">${st.rounds}</td></tr>
@@ -92,8 +103,14 @@ export function statsScreen(st) {
     <tr><th scope="row">Calls that matched the odds</th><td class="num" data-stat="match">${match}</td></tr>
     <tr><th scope="row">Calls made</th><td class="num" data-stat="calls">${st.calls}</td></tr>
     <tr><th scope="row">Last game</th><td class="num" data-stat="last">${st.last ? fmtDate(st.last) : 'None yet'}</td></tr>
-  </tbody></table></section>
-  <p class="muted small pad">A call is a Hit or Bank choice you made. It matches when it is the same as the odds engine's advice: hit only when one more card is expected to beat banking now.</p>`;
+  </tbody></table></section>`;
+}
+// stats: { name: {games, ...} }; names: the players to list, in order.
+export function statsScreen(stats, names, empty) {
+  return `
+  <header class="bar"><button data-act="back">Back</button><h1>Stats</h1></header>
+  ${names.map(n => statsTable(n, stats[n] || empty)).join('')}
+  <p class="muted small pad">A call is a Hit or Bank choice a player made. It matches when it is the same as the odds engine's advice: hit only when one more card is expected to beat banking now.</p>`;
 }
 
 function cards(p, cls) {
@@ -108,19 +125,36 @@ const badge = (p, s) => {
   return `<span class="badge st-${key}" data-status>${STATUS_LABELS[key]}</span>`;
 };
 
-function oppRow(s, p, newIds) {
-  const st = STYLES[p.style];
-  return `<section class="opp${s.current === p.id && s.phase === 'turn' ? ' now' : ''}" data-player="${p.id}">
-    <div class="who">${face(p.style, p.id)}<div><strong>${esc(p.name)}</strong><br><small class="muted">${st.label}</small></div>
-      <div class="pts"><div>${badge(p, s)}</div><div class="num small">Round ${scoreLine(p)} · Total ${p.total}</div></div></div>
-    ${cards(p, 'mini')}${p.shield ? '<small class="has-shield">Holds a Shield</small>' : ''}</section>`;
+// Who the banner names right now: { p, text }. p is null while the opening deal is running.
+export function turnInfo(s) {
+  if (s.phase === 'roundEnd' || s.phase === 'gameEnd') return { p: null, text: 'Round over' };
+  const p = s.phase === 'target' ? s.players[s.pending.by] : s.players[s.current];
+  if (s.phase === 'busy' && s.todo.some(t => t.t === 'deal' || t.t === 'dealt')) return { p: null, text: 'Dealing the first cards' };
+  return { p, text: `${p.name}'s turn` };
 }
 
-export function oddsPanel(o) {
+function playerRow(s, p, now) {
+  const kind = p.human ? 'Human' : STYLES[p.style].label;
+  return `<section class="opp${now ? ' now' : ''}" data-player="${p.id}" data-name="${esc(p.name)}">
+    <div class="who">${face(p.human ? 'you' : p.style, p.id)}<div><strong>${esc(p.name)}</strong><br><small class="muted">Seat ${p.id + 1} · ${kind}</small></div>
+      <div class="pts"><div>${badge(p, s)}</div><div class="num small">Round ${scoreLine(p)} · Total ${p.total}</div></div></div>
+    ${cards(p, now ? 'big' : 'mini')}${p.shield ? '<small class="has-shield">Holds a Shield. It cancels one bust.</small>' : ''}</section>`;
+}
+
+export function seatOrderScreen(s) {
+  const n = s.players.length, dealer = s.players[s.dealer], first = s.players[(s.dealer + 1) % n];
+  return `
+  <header class="bar"><h1>Seat order</h1></header>
+  <section class="card-box"><p>Seats were shuffled for this game. Seat order:</p>
+    <ol id="seat-order" class="seats">${s.players.map(p => `<li data-name="${esc(p.name)}"><span class="num">${p.id + 1}</span> <strong>${esc(p.name)}</strong> <small class="muted">${p.human ? 'Human' : STYLES[p.style].label + ' computer'}</small></li>`).join('')}</ol>
+    <p class="muted">${esc(dealer.name)} deals. The first card goes to ${esc(first.name)}, then round the table.</p></section>
+  <div class="footer-actions"><button class="primary" data-act="deal">Deal</button><button class="quiet" data-act="home">Cancel</button></div>`;
+}
+
+export function oddsPanel(o, name) {
   if (!o) return '';
-  if (o.out) return `<section class="odds" id="odds"><h2>Odds</h2><p class="muted">${esc(o.out)}</p></section>`;
   const w = Math.round(o.p * 100);
-  return `<section class="odds" id="odds"><h2>Odds</h2>
+  return `<section class="odds" id="odds"><h2>Odds for ${esc(name)}</h2>
     <p class="bust-line"><strong>${w}% chance to bust</strong> on the next card</p>
     <div class="meter" role="img" aria-label="${w} percent bust chance"><span style="width:${w}%"></span></div>
     <p class="work">${esc(o.bust)}</p>
@@ -131,66 +165,66 @@ export function oddsPanel(o) {
 }
 
 export function tableScreen(s, v) {
-  const me = s.players.find(p => p.human);
-  const opps = s.players.filter(p => !p.human);
-  const myTurn = s.phase === 'turn' && s.current === me.id && me.status === 'active';
-  const sheet = v.target ? `<div class="sheet" role="dialog" aria-label="Choose a player"><h2>Play ${esc(cardName(v.target.card))} on</h2>
-      ${s.players.filter(p => p.status === 'active').map(p => `<button data-act="target" data-pid="${p.id}">${p.human ? 'You' : esc(p.name)}</button>`).join('')}</div>` : '';
+  const info = turnInfo(s);
+  const myTurn = s.phase === 'turn' && s.players[s.current].human && s.players[s.current].status === 'active';
+  const sheet = v.target ? `<div class="sheet" role="dialog" aria-label="Choose a player"><h2>${esc(s.players[v.target.by].name)}: play ${esc(cardName(v.target.card))} on</h2>
+      ${s.players.filter(p => p.status === 'active').map(p => `<button data-act="target" data-pid="${p.id}">${esc(p.name)}</button>`).join('')}</div>` : '';
+  const toggle = v.subject ? `<div class="row center"><button class="quiet" data-act="toggle-odds">${v.oddsOn ? 'Hide odds' : 'Show odds'}</button></div>` : '';
   return `
   <header class="top"><div class="num"><strong>Round ${s.round}</strong> · Target ${s.target}</div>
     <div class="num small">Deck ${s.deck.length} · Discard ${s.discard.length}</div>
     <button class="quiet" data-act="quit">Quit</button></header>
-  <div class="opps">${opps.map(p => oppRow(s, p)).join('')}</div>
-  <section class="me${myTurn ? ' now' : ''}" data-player="${me.id}">
-    <div class="who">${face('you', 0)}<div><strong>You</strong><br><small class="muted">Round ${scoreLine(me)} · Total ${me.total}</small></div>
-      <div class="pts">${badge(me, s)}</div></div>
-    ${cards(me, 'big')}${me.shield ? '<small class="has-shield">You hold a Shield. It cancels one bust.</small>' : ''}</section>
+  <div id="turn-banner" role="status"${info.p ? ` data-turn="${esc(info.p.name)}"` : ''}>${esc(info.text)}</div>
+  <div class="opps">${s.players.map(p => playerRow(s, p, info.p === p)).join('')}</div>
   <p class="msg" role="status" aria-live="polite">${esc(v.msg || '')}</p>
-  ${v.oddsOn ? oddsPanel(v.odds) : ''}
-  <div class="row center"><button class="quiet" data-act="toggle-odds">${v.oddsOn ? 'Hide odds' : 'Show odds'}</button></div>
+  ${v.oddsOn ? oddsPanel(v.odds, v.subject) : ''}
+  ${toggle}
   <p class="note" id="wake-note"${v.wake ? ' hidden' : ''}>This browser cannot keep the screen awake. Turn off screen timeout in your phone settings while you play.</p>
   ${sheet}
   <div id="action-bar"><button class="primary" data-act="hit"${myTurn ? '' : ' disabled'}>Hit</button><button class="bankbtn" data-act="bank"${myTurn && v.canBank ? '' : ' disabled'}>Bank</button></div>`;
 }
 
-const reviewLine = c => `You ${c.action === 'hit' ? 'hit' : 'banked'} at a ${Math.round(c.risk * 100)}% bust chance; the odds ${c.action === c.rec ? 'agreed' : 'said ' + c.rec}.`;
+const reviewLine = c => `${c.name} ${c.action === 'hit' ? 'hit' : 'banked'} at a ${Math.round(c.risk * 100)}% bust chance; the odds ${c.action === c.rec ? 'agreed' : 'said ' + c.rec}.`;
 export const callReview = calls => calls.length
   ? `<ul class="calls">${calls.map(c => `<li class="${c.action === c.rec ? 'match' : 'differ'}"><span class="tag">${c.action === c.rec ? 'Matched' : 'Differed'}</span> ${esc(reviewLine(c))}</li>`).join('')}</ul>`
-  : '<p class="muted">You made no Hit or Bank calls this round.</p>';
+  : '<p class="muted">No Hit or Bank calls.</p>';
 
 function resultTable(s) {
   return `<table class="table"><thead><tr><th scope="col">Player</th><th scope="col" class="num">Round</th><th scope="col" class="num">Total</th></tr></thead><tbody>
-    ${s.players.map(p => `<tr><th scope="row">${p.human ? 'You' : esc(p.name)} <small class="muted">${STATUS_LABELS[p.status]}${s.setBy === p.id ? ', full set +' + SET_BONUS : ''}</small></th><td class="num">${p.roundScore}</td><td class="num">${p.total}</td></tr>`).join('')}</tbody></table>`;
+    ${s.players.map(p => `<tr><th scope="row">${esc(p.name)} <small class="muted">${STATUS_LABELS[p.status]}${s.setBy === p.id ? ', full set +' + SET_BONUS : ''}</small></th><td class="num">${p.roundScore}</td><td class="num">${p.total}</td></tr>`).join('')}</tbody></table>`;
 }
 export function roundScreen(s, calls) {
+  const humans = s.players.filter(p => p.human);
   return `<header class="bar"><h1>Round ${s.round} finished</h1></header>
   <section class="card-box">${resultTable(s)}</section>
-  <section class="card-box"><h2>Your calls</h2>${callReview(calls)}</section>
+  ${humans.map(h => `<section class="card-box" data-calls-name="${esc(h.name)}"><h2>${esc(h.name)}'s calls</h2>${callReview(calls.filter(c => c.name === h.name))}</section>`).join('')}
   <div class="footer-actions"><button class="primary" data-act="next-round">Next round</button></div>`;
 }
-export function gameOverScreen(s, allCalls, matched) {
+export function gameOverScreen(s, allCalls) {
   const w = s.players[s.winner];
-  const total = allCalls.length;
-  return `<header class="bar"><h1>${w.human ? 'You win' : esc(w.name) + ' wins'}</h1></header>
+  return `<header class="bar"><h1>${esc(w.name)} wins</h1></header>
   <section class="card-box">${resultTable(s)}</section>
-  <section class="card-box"><h2>Your calls this game</h2>
-    <p><strong class="num">${total ? Math.round(100 * matched / total) + '%' : 'None'}</strong> of your ${total} calls matched the odds.</p>
-    <details><summary>Show every call</summary>${callReview(allCalls)}</details></section>
+  ${s.players.filter(p => p.human).map(h => {
+    const mine = allCalls.filter(c => c.name === h.name), matched = mine.filter(c => c.action === c.rec).length;
+    return `<section class="card-box" data-calls-name="${esc(h.name)}"><h2>${esc(h.name)}'s calls this game</h2>
+    <p><strong class="num">${mine.length ? Math.round(100 * matched / mine.length) + '%' : 'None'}</strong> of ${esc(h.name)}'s ${mine.length} calls matched the odds.</p>
+    <details><summary>Show every call</summary>${callReview(mine)}</details></section>`;
+  }).join('')}
   <div class="footer-actions"><button class="primary" data-act="play-again">Play again</button><button data-act="home">Home</button><button data-act="stats">Stats</button></div>`;
 }
 
 export function describe(s, events) {
-  const nm = id => s.players[id].human ? 'You' : s.players[id].name;
-  const poss = id => s.players[id].human ? 'Your' : s.players[id].name + "'s";
+  const nm = id => s.players[id].name;
+  const poss = id => s.players[id].name + "'s";
   const out = [];
   for (const e of events) {
     if (e.t === 'draw') out.push(`${nm(e.pid)} drew ${cardName(e.card)}.`);
     else if (e.t === 'bust') out.push(`${nm(e.pid)} busted.`);
     else if (e.t === 'shield-used') out.push(`${poss(e.pid)} Shield cancelled a bust.`);
-    else if (e.t === 'shield') out.push(`${nm(e.pid)} now ${e.pid === 0 && s.players[0].human ? 'hold' : 'holds'} a Shield.`);
+    else if (e.t === 'shield') out.push(`${nm(e.pid)} now holds a Shield.`);
     else if (e.t === 'shield-lost') out.push('A spare Shield was discarded.');
     else if (e.t === 'set') out.push(`${nm(e.pid)} completed the set. +${SET_BONUS}.`);
-    else if (e.t === 'lock') out.push(`${nm(e.pid)} ${s.players[e.pid].human ? 'are' : 'is'} locked and banks now.`);
+    else if (e.t === 'lock') out.push(`${nm(e.pid)} is locked and banks now.`);
     else if (e.t === 'triple') out.push(`${nm(e.pid)} must take 3 cards.`);
     else if (e.t === 'bank') out.push(`${nm(e.pid)} banked.`);
     else if (e.t === 'reshuffle') out.push('The discards were shuffled into a new deck.');

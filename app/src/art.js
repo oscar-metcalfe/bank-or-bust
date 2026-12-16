@@ -78,7 +78,7 @@ export function face(style, seat = 0) {
       `<path d="M25 48H39" stroke="#1b1b1f" stroke-width="2.5" stroke-linecap="round"/>`,
     you: `<circle cx="24" cy="35" r="2.6" fill="#1b1b1f"/><circle cx="40" cy="35" r="2.6" fill="#1b1b1f"/><path d="M23 45Q32 54 41 45" fill="none" stroke="#1b1b1f" stroke-width="2.5" stroke-linecap="round"/><path d="M11 28Q32 4 53 28Q40 18 32 18Q24 18 11 28Z" fill="#c2410c" stroke="#1b1b1f" stroke-width="2.5"/>`,
   };
-  return `<svg class="face" viewBox="0 0 64 64" role="img" aria-label="${style === 'you' ? 'You' : style} player" xmlns="http://www.w3.org/2000/svg">${head}${parts[style]}</svg>`;
+  return `<svg class="face" viewBox="0 0 64 64" role="img" aria-label="${style === 'you' ? 'Human' : style} player" xmlns="http://www.w3.org/2000/svg">${head}${parts[style]}</svg>`;
 }
 
 export function appIcon(size = 512) {

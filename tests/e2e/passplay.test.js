@@ -1,5 +1,5 @@
 // P2 turn banner and enabled buttons, P3 odds panel per player, P4 stats and call review per name.
-import test from 'node:test';
+import test from "node:test";
 import assert from 'node:assert/strict';
 import path from 'node:path';
 import { serve, launch, phone, setup, begin, playToEnd } from './util.js';
@@ -11,15 +11,16 @@ const state = page => page.evaluate(() => {
 
 // Plays other humans at random until it is `name`'s turn with Hit enabled.
 async function playUntilTurn(page, name, max = 4000) {
+  const click = sel => page.click(sel, { timeout: 1500 }).catch(() => {});
   for (let i = 0; i < max; i++) {
     const st = await state(page);
-    if (st.screen === 'order') { await page.click('[data-act="deal"]'); continue; }
-    if (st.screen === 'round') { await page.click('[data-act="next-round"]'); continue; }
-    if (st.screen === 'game-over') { await page.click('[data-act="play-again"]'); continue; }
-    if (st.target) { await page.locator('[data-act="target"]').first().click(); continue; }
-    if (st.hitOn && st.turn === name) return;
-    if (st.hitOn) { if (st.bankOn && Math.random() < 0.5) await page.click('[data-act="bank"]'); else await page.click('[data-act="hit"]'); continue; }
-    await page.waitForTimeout(20);
+    if (st.screen === 'order') await click('[data-act="deal"]');
+    else if (st.screen === 'round') await click('[data-act="next-round"]');
+    else if (st.screen === 'game-over') await click('[data-act="play-again"]');
+    else if (st.target) await click('[data-act="target"]');
+    else if (st.hitOn && st.turn === name) return;
+    else if (st.hitOn) await click(st.bankOn && Math.random() < 0.5 ? '[data-act="bank"]' : '[data-act="hit"]');
+    else await page.waitForTimeout(20);
   }
   throw new Error('never reached ' + name + "'s turn");
 }
